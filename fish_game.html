@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Рыбка в море</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #001a2e;
+    overflow: hidden;
+    font-family: 'Arial', sans-serif;
+    cursor: none;
+    user-select: none;
+  }
+
+  canvas {
+    display: block;
+  }
+
+  #ui {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 24px;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  .ui-box {
+    background: rgba(0,50,100,0.6);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(100,200,255,0.3);
+    border-radius: 12px;
+    padding: 8px 18px;
+    color: #a0e4ff;
+    font-size: 15px;
+    font-weight: bold;
+    letter-spacing: 1px;
+  }
+
+  .ui-box span {
+    color: #fff;
+    font-size: 20px;
+    margin-left: 6px;
+  }
+
+  #lives-box { display: flex; gap: 6px; align-items: center; }
+  .heart { font-size: 22px; filter: drop-shadow(0 0 4px #ff4466); }
+  .heart.lost { filter: grayscale(1) opacity(0.3); }
+
+  #overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,10,30,0.85);
+    z-index: 20;
+    backdrop-filter: blur(6px);
+  }
+
+  #overlay h1 {
+    font-size: 52px;
+    color: #a0e4ff;
+    text-shadow: 0 0 30px #0af, 0 0 60px #0af;
+    margin-bottom: 12px;
+    letter-spacing: 4px;
+  }
+
+  #overlay .sub {
+    color: #6ab;
+    font-size: 18px;
+    margin-bottom: 40px;
+    text-align: center;
+    line-height: 1.8;
+    max-width: 420px;
+  }
+
+  #overlay .sub b { color: #fff; }
+
+  #start-btn {
+    background: linear-gradient(135deg, #0066cc, #00aaff);
+    color: white;
+    border: none;
+    padding: 16px 48px;
+    font-size: 20px;
+    font-weight: bold;
+    border-radius: 50px;
+    cursor: pointer;
+    box-shadow: 0 0 30px rgba(0,170,255,0.5);
+    transition: transform 0.1s, box-shadow 0.1s;
+    letter-spacing: 2px;
+  }
+
+  #start-btn:hover {
+    transform: scale(1.06);
+    box-shadow: 0 0 50px rgba(0,170,255,0.8);
+  }
+
+  #gameover-score {
+    color: #ffd700;
+    font-size: 28px;
+    margin-bottom: 20px;
+    text-shadow: 0 0 15px #ffa500;
+  }
+
+  #combo-display {
+    position: fixed;
+    top: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 32px;
+    font-weight: bold;
+    color: #ffd700;
+    text-shadow: 0 0 20px #ff8800;
+    z-index: 15;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.4s;
+  }
+
+  #level-display {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 56px;
+    font-weight: bold;
+    color: #00ffcc;
+    text-shadow: 0 0 40px #00ffaa;
+    z-index: 15;
+    pointer-events: none;
+    opacity: 0;
+    letter-spacing: 6px;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<div id="ui">
+  <div class="ui-box">ОЧКИ <span id="score">0</span></div>
+  <div class="ui-box">УРОВЕНЬ <span id="level">1</span></div>
+  <div class="ui-box" id="lives-box">
+    <span class="heart" id="h1">🫧</span>
+    <span class="heart" id="h2">🫧</span>
+    <span class="heart" id="h3">🫧</span>
+  </div>
+</div>
+
+<div id="combo-display"></div>
+<div id="level-display"></div>
+
+<div id="overlay">
+  <h1>🐟 РЫБКА</h1>
+  <div class="sub">
+    Веди рыбку за курсором<br>
+    <b>Лопай пузырики</b> — зарабатывай очки<br>
+    <b>Избегай мусор</b> — иначе потеряешь жизнь<br>
+    <b>Лови звёзды</b> — бонусные очки!
+  </div>
+  <div id="gameover-score" style="display:none"></div>
+  <button id="start-btn">НАЧАТЬ ИГРУ</button>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H;
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ── State ──────────────────────────────────────────────────────────────────
+let gameActive = false;
+let score = 0;
+let lives = 3;
+let level = 1;
+let frameCount = 0;
+let comboCount = 0;
+let comboTimer = 0;
+let invincible = 0; // frames of invincibility after hit
+
+const mouse = { x: W / 2, y: H / 2 };
+window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+
+// ── Fish ───────────────────────────────────────────────────────────────────
+const fish = {
+  x: W / 2, y: H / 2,
+  vx: 0, vy: 0,
+  angle: 0,
+  tailAnim: 0,
+  scale: 1,
+  scaleAnim: 0,
+  scared: 0,
+  trail: []
+};
+
+// ── Objects ────────────────────────────────────────────────────────────────
+let bubbles = [];
+let trash = [];
+let stars = [];
+let particles = [];
+let floatTexts = [];
+let bgBubbles = [];
+
+// ── Background bubbles (decorative) ───────────────────────────────────────
+for (let i = 0; i < 30; i++) {
+  bgBubbles.push({
+    x: Math.random() * 2000,
+    y: Math.random() * 2000,
+    r: 2 + Math.random() * 8,
+    speed: 0.2 + Math.random() * 0.6,
+    wobble: Math.random() * Math.PI * 2,
+    wobbleSpeed: 0.01 + Math.random() * 0.02,
+    alpha: 0.05 + Math.random() * 0.15
+  });
+}
+
+// ── Spawn helpers ──────────────────────────────────────────────────────────
+function spawnBubble() {
+  const types = ['small', 'small', 'small', 'medium', 'medium', 'big'];
+  const type = types[Math.floor(Math.random() * types.length)];
+  const r = type === 'small' ? 12 + Math.random() * 8
+           : type === 'medium' ? 22 + Math.random() * 10
+           : 36 + Math.random() * 14;
+  bubbles.push({
+    x: 60 + Math.random() * (W - 120),
+    y: H + r + 10,
+    r,
+    speed: (0.8 + Math.random() * 1.2) * (1 + level * 0.08),
+    wobble: Math.random() * Math.PI * 2,
+    wobbleSpeed: 0.02 + Math.random() * 0.03,
+    type,
+    hue: 180 + Math.random() * 60,
+    popped: false,
+    popAnim: 0
+  });
+}
+
+const TRASH_TYPES = [
+  { emoji: '🛢️', label: 'бочка', w: 36, h: 50, rot: 0.02 },
+  { emoji: '🧴', label: 'бутылка', w: 28, h: 48, rot: -0.03 },
+  { emoji: '🪣', label: 'ведро', w: 38, h: 38, rot: 0.01 },
+  { emoji: '🧻', label: 'рулон', w: 32, h: 32, rot: -0.04 },
+  { emoji: '🥫', label: 'консерва', w: 28, h: 36, rot: 0.03 },
+  { emoji: '🎒', label: 'рюкзак', w: 38, h: 44, rot: -0.02 },
+  { emoji: '⚗️', label: 'колба', w: 30, h: 46, rot: 0.04 },
+  { emoji: '🪤', label: 'ловушка', w: 36, h: 36, rot: -0.03 },
+];
+
+function spawnTrash() {
+  const t = TRASH_TYPES[Math.floor(Math.random() * TRASH_TYPES.length)];
+  trash.push({
+    x: 60 + Math.random() * (W - 120),
+    y: H + 60,
+    w: t.w * 1.2,
+    h: t.h * 1.2,
+    emoji: t.emoji,
+    rotSpeed: t.rot * (Math.random() > 0.5 ? 1 : -1),
+    rot: Math.random() * Math.PI * 2,
+    speed: (0.5 + Math.random() * 0.9) * (1 + level * 0.1),
+    wobble: Math.random() * Math.PI * 2,
+    hit: false,
+    hitAnim: 0,
+    fontSize: 32 + Math.floor(Math.random() * 8)
+  });
+}
+
+function spawnStar() {
+  stars.push({
+    x: 60 + Math.random() * (W - 120),
+    y: H + 30,
+    r: 14,
+    speed: (1 + Math.random() * 0.8) * (1 + level * 0.05),
+    rot: 0,
+    rotSpeed: 0.04 + Math.random() * 0.04,
+    collected: false,
+    collectAnim: 0,
+    pulse: Math.random() * Math.PI * 2
+  });
+}
+
+// ── Particle burst ─────────────────────────────────────────────────────────
+function burst(x, y, color, count = 14) {
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+    const speed = 1.5 + Math.random() * 3.5;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      r: 2 + Math.random() * 4,
+      alpha: 1,
+      color,
+      life: 0.02 + Math.random() * 0.02
+    });
+  }
+}
+
+function floatText(x, y, text, color = '#fff') {
+  floatTexts.push({ x, y, text, color, alpha: 1, vy: -1.5, life: 0.03 });
+}
+
+// ── Draw fish ──────────────────────────────────────────────────────────────
+function drawFish(x, y, angle, tailAnim, sc, scared) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(sc, sc);
+
+  // Trail glow
+  ctx.shadowColor = scared ? '#ff4466' : '#00ccff';
+  ctx.shadowBlur = 18;
+
+  // Body
+  const bodyColor = scared
+    ? `hsl(0, 80%, 60%)`
+    : `hsl(${190 + Math.sin(frameCount * 0.05) * 20}, 90%, 60%)`;
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 22, 13, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Belly
+  ctx.fillStyle = scared ? '#ffaaaa' : '#ccf5ff';
+  ctx.beginPath();
+  ctx.ellipse(4, 3, 13, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tail
+  const tailWag = Math.sin(tailAnim) * 0.4;
+  ctx.save();
+  ctx.translate(-22, 0);
+  ctx.rotate(tailWag);
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-16, -12);
+  ctx.lineTo(-16, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Fin top
+  ctx.fillStyle = scared ? '#ff6688' : '#66ddff';
+  ctx.beginPath();
+  ctx.moveTo(4, -13);
+  ctx.lineTo(14, -24);
+  ctx.lineTo(-2, -13);
+  ctx.closePath();
+  ctx.fill();
+
+  // Eye
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(16, -4, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#001133';
+  ctx.beginPath();
+  ctx.arc(17, -4, 3, 0, Math.PI * 2);
+  ctx.fill();
+  // Pupil shine
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(18, -5, 1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Mouth
+  ctx.strokeStyle = scared ? '#cc0033' : '#006688';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(20, 1, 4, 0.2, 1.2);
+  ctx.stroke();
+
+  // Bubbles from mouth when moving
+  if (!scared && Math.random() < 0.04) {
+    particles.push({
+      x: x + Math.cos(angle) * 22,
+      y: y + Math.sin(angle) * 22,
+      vx: Math.cos(angle) * 0.5,
+      vy: -0.8 - Math.random(),
+      r: 1 + Math.random() * 2,
+      alpha: 0.7,
+      color: '#aaeeff',
+      life: 0.015
+    });
+  }
+
+  ctx.restore();
+}
+
+// ── Draw bubble ────────────────────────────────────────────────────────────
+function drawBubble(b) {
+  if (b.popped) {
+    const p = b.popAnim;
+    ctx.save();
+    ctx.globalAlpha = 1 - p;
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8;
+      const r2 = b.r * (0.5 + p * 1.5);
+      ctx.beginPath();
+      ctx.arc(b.x + Math.cos(a) * r2, b.y + Math.sin(a) * r2, b.r * 0.15 * (1 - p), 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${b.hue}, 80%, 80%, 1)`;
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(b.x, b.y);
+
+  // Glow
+  const grad = ctx.createRadialGradient(0, 0, b.r * 0.1, 0, 0, b.r);
+  grad.addColorStop(0, `hsla(${b.hue}, 60%, 95%, 0.15)`);
+  grad.addColorStop(0.7, `hsla(${b.hue}, 80%, 70%, 0.08)`);
+  grad.addColorStop(1, `hsla(${b.hue}, 90%, 60%, 0.4)`);
+
+  ctx.beginPath();
+  ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Rim
+  ctx.strokeStyle = `hsla(${b.hue}, 90%, 85%, 0.7)`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Shine
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.beginPath();
+  ctx.ellipse(-b.r * 0.28, -b.r * 0.3, b.r * 0.22, b.r * 0.12, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(-b.r * 0.15, -b.r * 0.2, b.r * 0.07, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// ── Draw star ──────────────────────────────────────────────────────────────
+function drawStar(s) {
+  if (s.collected) return;
+  ctx.save();
+  ctx.translate(s.x, s.y);
+  ctx.rotate(s.rot);
+  const pulse = 0.9 + Math.sin(s.pulse) * 0.1;
+  ctx.scale(pulse, pulse);
+  ctx.shadowColor = '#ffd700';
+  ctx.shadowBlur = 20;
+  ctx.font = '28px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('⭐', 0, 0);
+  ctx.restore();
+}
+
+// ── Draw trash ─────────────────────────────────────────────────────────────
+function drawTrash(t) {
+  ctx.save();
+  ctx.translate(t.x, t.y);
+  ctx.rotate(t.rot);
+
+  if (t.hit) {
+    ctx.globalAlpha = 1 - t.hitAnim;
+    ctx.shadowColor = '#ff0000';
+    ctx.shadowBlur = 20 * (1 - t.hitAnim);
+  } else {
+    ctx.shadowColor = 'rgba(255,100,0,0.4)';
+    ctx.shadowBlur = 8;
+  }
+
+  ctx.font = `${t.fontSize}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(t.emoji, 0, 0);
+  ctx.restore();
+}
+
+// ── Draw background ────────────────────────────────────────────────────────
+let bgOffset = 0;
+
+function drawBackground() {
+  // Deep ocean gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#000d1a');
+  grad.addColorStop(0.4, '#001f3f');
+  grad.addColorStop(1, '#002d5a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Light rays
+  ctx.save();
+  for (let i = 0; i < 6; i++) {
+    const x = (W / 6) * i + Math.sin(frameCount * 0.003 + i) * 40;
+    const grad2 = ctx.createLinearGradient(x, 0, x + 60, H * 0.7);
+    grad2.addColorStop(0, 'rgba(100,200,255,0.06)');
+    grad2.addColorStop(1, 'rgba(100,200,255,0)');
+    ctx.fillStyle = grad2;
+    ctx.beginPath();
+    ctx.moveTo(x - 20, 0);
+    ctx.lineTo(x + 80, 0);
+    ctx.lineTo(x + 40, H * 0.7);
+    ctx.lineTo(x - 10, H * 0.7);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Background bubbles
+  ctx.save();
+  for (const b of bgBubbles) {
+    b.y -= b.speed;
+    b.wobble += b.wobbleSpeed;
+    b.x += Math.sin(b.wobble) * 0.3;
+    if (b.y < -20) { b.y = H + 20; b.x = Math.random() * W; }
+    ctx.globalAlpha = b.alpha;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.strokeStyle = '#88ddff';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Seabed plants / rocks
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  for (let i = 0; i < 12; i++) {
+    const bx = (W / 12) * i + W / 24;
+    const h = 30 + Math.sin(i * 7.3) * 20;
+    ctx.fillStyle = `hsl(${140 + i * 10}, 60%, 30%)`;
+    ctx.beginPath();
+    ctx.moveTo(bx - 8, H);
+    ctx.quadraticCurveTo(bx + Math.sin(frameCount * 0.01 + i) * 10, H - h * 0.5, bx, H - h);
+    ctx.quadraticCurveTo(bx + Math.sin(frameCount * 0.01 + i) * 10 + 8, H - h * 0.5, bx + 10, H);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ── Cursor (fish hook / crosshair) ────────────────────────────────────────
+function drawCursor(x, y) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(150,230,255,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x - 14, y); ctx.lineTo(x - 6, y);
+  ctx.moveTo(x + 6, y); ctx.lineTo(x + 14, y);
+  ctx.moveTo(x, y - 14); ctx.lineTo(x, y - 6);
+  ctx.moveTo(x, y + 6); ctx.lineTo(x, y + 14);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ── Click handling ─────────────────────────────────────────────────────────
+canvas.addEventListener('click', e => {
+  if (!gameActive) return;
+  const cx = e.clientX, cy = e.clientY;
+
+  // Check bubbles
+  for (const b of bubbles) {
+    if (b.popped) continue;
+    const dx = cx - b.x, dy = cy - b.y;
+    if (dx * dx + dy * dy < (b.r + 8) * (b.r + 8)) {
+      b.popped = true;
+      comboCount++;
+      comboTimer = 90;
+      const pts = b.type === 'small' ? 10 : b.type === 'medium' ? 25 : 50;
+      const bonus = comboCount >= 3 ? comboCount : 1;
+      score += pts * bonus;
+      burst(b.x, b.y, `hsl(${b.hue},80%,70%)`, 16);
+      if (comboCount >= 3) {
+        floatText(b.x, b.y, `КОМБО x${comboCount}!`, '#ffd700');
+      } else {
+        floatText(b.x, b.y, `+${pts * bonus}`, '#aaeeff');
+      }
+      updateUI();
+      break;
+    }
+  }
+
+  // Check stars
+  for (const s of stars) {
+    if (s.collected) continue;
+    const dx = cx - s.x, dy = cy - s.y;
+    if (dx * dx + dy * dy < 30 * 30) {
+      s.collected = true;
+      score += 100;
+      burst(s.x, s.y, '#ffd700', 20);
+      floatText(s.x, s.y, '+100 ⭐', '#ffd700');
+      updateUI();
+    }
+  }
+});
+
+// ── Collision fish ─────────────────────────────────────────────────────────
+function checkFishCollisions() {
+  if (invincible > 0) return;
+
+  for (const b of bubbles) {
+    if (b.popped) continue;
+    const dx = fish.x - b.x, dy = fish.y - b.y;
+    if (dx * dx + dy * dy < (b.r + 16) * (b.r + 16)) {
+      b.popped = true;
+      comboCount++;
+      comboTimer = 90;
+      const pts = b.type === 'small' ? 10 : b.type === 'medium' ? 25 : 50;
+      score += pts;
+      burst(b.x, b.y, `hsl(${b.hue},80%,70%)`, 12);
+      floatText(b.x, b.y, `+${pts}`, '#aaeeff');
+      updateUI();
+    }
+  }
+
+  for (const s of stars) {
+    if (s.collected) continue;
+    const dx = fish.x - s.x, dy = fish.y - s.y;
+    if (dx * dx + dy * dy < 36 * 36) {
+      s.collected = true;
+      score += 100;
+      burst(s.x, s.y, '#ffd700', 20);
+      floatText(s.x, s.y, '+100 ⭐', '#ffd700');
+      updateUI();
+    }
+  }
+
+  for (const t of trash) {
+    if (t.hit) continue;
+    const dx = fish.x - t.x, dy = fish.y - t.y;
+    if (dx * dx + dy * dy < (t.w * 0.45) * (t.w * 0.45)) {
+      t.hit = true;
+      loseLife(t.x, t.y);
+      break;
+    }
+  }
+}
+
+function loseLife(x, y) {
+  lives--;
+  invincible = 120;
+  fish.scared = 60;
+  burst(x, y, '#ff4466', 20);
+  floatText(x, y, '💥 АЙ!', '#ff4466');
+  updateUI();
+  if (lives <= 0) {
+    setTimeout(gameOver, 500);
+  }
+}
+
+// ── UI ─────────────────────────────────────────────────────────────────────
+function updateUI() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('level').textContent = level;
+  const hearts = ['h1','h2','h3'];
+  for (let i = 0; i < 3; i++) {
+    const el = document.getElementById(hearts[i]);
+    el.classList.toggle('lost', i >= lives);
+    el.textContent = i < lives ? '🫧' : '💀';
+  }
+}
+
+function showCombo() {
+  const el = document.getElementById('combo-display');
+  if (comboCount >= 3) {
+    el.textContent = `🔥 КОМБО x${comboCount}!`;
+    el.style.opacity = '1';
+  } else {
+    el.style.opacity = '0';
+  }
+}
+
+function showLevelUp(lvl) {
+  const el = document.getElementById('level-display');
+  el.textContent = `УРОВЕНЬ ${lvl}`;
+  el.style.opacity = '1';
+  el.style.transition = 'none';
+  setTimeout(() => {
+    el.style.transition = 'opacity 1s';
+    el.style.opacity = '0';
+  }, 1000);
+}
+
+// ── Game over / Start ──────────────────────────────────────────────────────
+function gameOver() {
+  gameActive = false;
+  const ol = document.getElementById('overlay');
+  const gs = document.getElementById('gameover-score');
+  ol.querySelector('h1').textContent = '💀 КОНЕЦ';
+  gs.style.display = 'block';
+  gs.textContent = `Счёт: ${score} | Уровень: ${level}`;
+  document.getElementById('start-btn').textContent = 'ИГРАТЬ СНОВА';
+  ol.style.display = 'flex';
+}
+
+function startGame() {
+  score = 0; lives = 3; level = 1; frameCount = 0;
+  comboCount = 0; comboTimer = 0; invincible = 0;
+  bubbles = []; trash = []; stars = []; particles = []; floatTexts = [];
+  fish.x = W / 2; fish.y = H / 2; fish.vx = 0; fish.vy = 0;
+  fish.scared = 0; fish.scale = 1;
+  updateUI();
+  document.getElementById('overlay').style.display = 'none';
+  gameActive = true;
+}
+
+document.getElementById('start-btn').addEventListener('click', startGame);
+
+// ── Main loop ──────────────────────────────────────────────────────────────
+let spawnTimers = { bubble: 0, trash: 0, star: 0 };
+
+function update() {
+  if (!gameActive) return;
+  frameCount++;
+
+  // Level progression
+  const newLevel = 1 + Math.floor(score / 300);
+  if (newLevel > level) {
+    level = newLevel;
+    showLevelUp(level);
+    updateUI();
+  }
+
+  // Fish movement
+  const dx = mouse.x - fish.x;
+  const dy = mouse.y - fish.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  const speed = 0.1 + Math.min(dist / 200, 1) * 0.06;
+  fish.vx += dx * speed;
+  fish.vy += dy * speed;
+  fish.vx *= 0.82;
+  fish.vy *= 0.82;
+  fish.x += fish.vx;
+  fish.y += fish.vy;
+
+  if (dist > 5) {
+    fish.angle = Math.atan2(dy, dx);
+  }
+
+  fish.tailAnim += 0.18 + Math.min(dist / 300, 1) * 0.15;
+
+  // Fish trail
+  fish.trail.unshift({ x: fish.x, y: fish.y });
+  if (fish.trail.length > 12) fish.trail.pop();
+
+  if (fish.scared > 0) fish.scared--;
+  if (invincible > 0) invincible--;
+
+  // Scale pulse on collect
+  fish.scaleAnim *= 0.9;
+  fish.scale = 1 + fish.scaleAnim;
+
+  // Spawning
+  const spawnRate = Math.max(0.4, 1 - level * 0.06);
+  spawnTimers.bubble++;
+  if (spawnTimers.bubble > 50 * spawnRate) {
+    spawnBubble();
+    if (level >= 3) spawnBubble();
+    spawnTimers.bubble = 0;
+  }
+
+  spawnTimers.trash++;
+  if (spawnTimers.trash > 180 * spawnRate) {
+    spawnTrash();
+    spawnTimers.trash = 0;
+  }
+
+  spawnTimers.star++;
+  if (spawnTimers.star > 400) {
+    spawnStar();
+    spawnTimers.star = 0;
+  }
+
+  // Update bubbles
+  for (const b of bubbles) {
+    if (b.popped) {
+      b.popAnim += 0.08;
+      continue;
+    }
+    b.wobble += b.wobbleSpeed;
+    b.x += Math.sin(b.wobble) * 0.7;
+    b.y -= b.speed;
+  }
+  bubbles = bubbles.filter(b => b.y > -100 && b.popAnim < 1);
+
+  // Update trash
+  for (const t of trash) {
+    if (t.hit) { t.hitAnim += 0.05; continue; }
+    t.wobble += 0.015;
+    t.x += Math.sin(t.wobble) * 0.5;
+    t.y -= t.speed;
+    t.rot += t.rotSpeed;
+  }
+  trash = trash.filter(t => t.y > -100 && t.hitAnim < 1);
+
+  // Update stars
+  for (const s of stars) {
+    if (s.collected) continue;
+    s.y -= s.speed;
+    s.rot += s.rotSpeed;
+    s.pulse += 0.06;
+  }
+  stars = stars.filter(s => s.y > -60 && !s.collected);
+
+  // Update particles
+  for (const p of particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.05;
+    p.alpha -= p.life;
+    p.vx *= 0.97;
+  }
+  particles = particles.filter(p => p.alpha > 0);
+
+  // Float texts
+  for (const f of floatTexts) {
+    f.y += f.vy;
+    f.alpha -= f.life;
+  }
+  floatTexts = floatTexts.filter(f => f.alpha > 0);
+
+  // Combo timer
+  comboTimer--;
+  if (comboTimer <= 0) { comboCount = 0; }
+  showCombo();
+
+  checkFishCollisions();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+
+  if (gameActive) {
+    // Fish trail
+    for (let i = fish.trail.length - 1; i >= 0; i--) {
+      const p = fish.trail[i];
+      const alpha = (1 - i / fish.trail.length) * 0.12;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#00aaff';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 10 * (1 - i / fish.trail.length), 6 * (1 - i / fish.trail.length), fish.angle, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Draw bubbles
+    for (const b of bubbles) drawBubble(b);
+
+    // Draw stars
+    for (const s of stars) drawStar(s);
+
+    // Draw trash
+    for (const t of trash) drawTrash(t);
+
+    // Draw fish (flash when invincible)
+    if (invincible === 0 || Math.floor(invincible / 6) % 2 === 0) {
+      drawFish(fish.x, fish.y, fish.angle, fish.tailAnim, fish.scale, fish.scared > 0);
+    }
+
+    // Particles
+    for (const p of particles) {
+      ctx.save();
+      ctx.globalAlpha = p.alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Float texts
+    for (const f of floatTexts) {
+      ctx.save();
+      ctx.globalAlpha = f.alpha;
+      ctx.font = 'bold 20px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+      ctx.restore();
+    }
+
+    // Cursor
+    drawCursor(mouse.x, mouse.y);
+
+    // Invincible overlay
+    if (invincible > 100) {
+      ctx.save();
+      ctx.globalAlpha = (invincible - 100) / 20 * 0.3;
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
